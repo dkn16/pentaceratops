@@ -57,6 +57,80 @@ def test_target_returns_record_without_changing_legacy_sampling_options(monkeypa
     assert (real.POSTERIOR_NSAMPLES, eclipses.POSTERIOR_NSAMPLES) == counts
 
 
+def window_target():
+    from pentaceratops import Target
+    star = dict(ID=123, mass=1., rad=1., Teff=5700., plx=10., Tmag=10.,
+                Jmag=9., Hmag=9., Kmag=9., tdepth=.002, fluxratio=.8)
+    instance = Target.__new__(Target)  # Deliberately bypass network constructor.
+    instance.ID, instance.mission, instance.trilegal_fname = 123, "TESS", "unused.csv"
+    instance.stars = pd.DataFrame([star, dict(star, ID=456, fluxratio=.2)])
+    return instance
+
+
+def windows():
+    from test_exposure import synthetic_data
+    data = synthetic_data()
+    values = {}
+    for panel in ("even", "odd", "secondary"):
+        values["time_"+panel], values["flux_"+panel] = data[panel+"_time"], data[panel+"_mean_flux"]
+        values["err_"+panel] = .1
+    order = np.argsort(np.concatenate([values["time_even"], values["time_odd"]]))
+    primary = tuple(np.concatenate([values[k+"_even"], values[k+"_odd"]])[order] for k in ("time", "flux"))
+    return primary, values
+
+
+def test_target_windows_run_the_optimized_engine(monkeypatch, tmp_path):
+    from pentaceratops import RunResult, hz
+    (time, flux), values = windows()
+    original, seen = hz.calc_probs_folded_real, {}
+
+    def subset(target, data, **options):  # Three scenarios keep the sampler test short.
+        seen.update(data=data, options=options)
+        return original(target, data, scenarios=("TP", "EB", "NTP"), **options)
+
+    monkeypatch.setattr(hz, "calc_probs_folded_real", subset)
+    instance = window_target()
+    destination = tmp_path/"windows.npz"
+    result = instance.calc_probs(time, flux, .1, 2., N=8, steps=2, nsamples=3, exptime=10/1440,
+                                 posterior_nsamples=11, seed=307, eb_eta=.1,
+                                 output_path=destination, **values)
+    assert result is instance.last_run
+    assert seen["options"]["include_gp"] is False and seen["options"]["primary_only"] is False
+    assert seen["options"]["N"] == 8 and seen["options"]["posterior_samples"] == 11
+    np.testing.assert_array_equal(seen["data"]["even_sigma"], np.full(len(values["time_even"]), .1))
+    assert result.output.attrs["engine"] == "optimized_folded_real"
+    assert result.output.attrs["flux_frame"] == "aperture" and result.output.attrs["eb_eta"] == .1
+    assert instance.FPP == result.output.attrs["FPP"] and instance.NFPP == result.output.attrs["NFPP"]
+    assert list(instance.probs.scenario) == ["TP", "EB", "NTP"]
+    saved = RunResult.load(destination)
+    np.testing.assert_array_equal(saved.output.lnBF, result.output.lnBF)
+    assert saved.output.attrs["engine"] == "optimized_folded_real"
+    assert saved.metadata["engine"] == "optimized_folded_real"
+
+
+def test_target_engine_selection_is_explicit(monkeypatch):
+    from pentaceratops import hz
+    (time, flux), values = windows()
+    instance = window_target()
+    primary_only = {k: v for k, v in values.items() if not k.endswith("secondary")}
+    seen = {}
+    monkeypatch.setattr(hz, "calc_probs_folded_real",
+                        lambda target, data, **options: seen.update(options) or pytest.fail("stop"))
+    with pytest.raises(pytest.fail.Exception):
+        instance.calc_probs(time, flux, .1, 2., **primary_only)
+    assert seen["primary_only"] is True
+    with pytest.raises(ValueError, match="even and odd windows"):
+        instance.calc_probs(time, flux, .1, 2., engine="optimized")
+    with pytest.raises(ValueError, match="contrast curve"):
+        instance.calc_probs(time, flux, .1, 2., engine="optimized", contrast_curve_file="cc.txt", **values)
+    with pytest.raises(ValueError, match="one fixed period"):
+        instance.calc_probs(time, flux, .1, [1., 3.], engine="optimized", **values)
+    with pytest.raises(ValueError, match="eb_eta"):
+        instance.calc_probs(time, flux, .1, 2., eb_eta=.1)
+    with pytest.raises(ValueError, match="engine must be"):
+        instance.calc_probs(time, flux, .1, 2., engine="fast")
+
+
 def test_cli_policy(capsys):
     from pentaceratops.cli import main
     assert main(["sampling-policy"]) == 0

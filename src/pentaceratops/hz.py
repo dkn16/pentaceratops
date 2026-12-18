@@ -92,6 +92,50 @@ def real_adapter(data, *, mission, filt=None, primary_only=False, include_gp=Tru
     return adapter
 
 
+def folded_real_from_windows(*, period, exptime, time_even, flux_even, err_even,
+                             time_odd, flux_odd, err_odd,
+                             time_secondary=None, flux_secondary=None, err_secondary=None):
+    """Arrange centred even, odd and secondary windows as folded-real input.
+
+    These are the windows the original ``Target.calc_probs`` signature takes: times in
+    days from the centre of each window's eclipse, normalized aperture flux, and an error
+    that is either one number or one value per point. Each panel is given its median
+    error, the HZ convention. Points with a non-finite time or flux are dropped.
+    The windows carry no trend covariance, so run them with ``include_gp=False``;
+    without a secondary window also set ``primary_only=True``.
+    """
+    period, exptime = float(period), float(exptime)
+    supplied = dict(even=(time_even, flux_even, err_even), odd=(time_odd, flux_odd, err_odd),
+                    secondary=(time_secondary, flux_secondary, err_secondary))
+    if all(value is None for value in supplied["secondary"]):
+        supplied["secondary"] = (np.empty(0), np.empty(0), np.empty(0))
+    data = dict(period=period, exptime=exptime)
+    for panel in PANELS:
+        if any(value is None for value in supplied[panel]):
+            raise ValueError(f"The {panel} window requires time, flux and error")
+        time, flux = (np.asarray(value, float) for value in supplied[panel][:2])
+        if time.ndim != 1 or flux.shape != time.shape:
+            raise ValueError(f"The {panel} window requires one-dimensional time and flux of equal length")
+        keep = np.isfinite(time) & np.isfinite(flux)
+        error = np.asarray(supplied[panel][2], float)
+        if error.ndim == 0:
+            error = np.full(len(time), float(error))
+        elif error.shape != time.shape:
+            raise ValueError(f"The {panel} error must be one number or one value per point")
+        error = error[keep]
+        if len(error) and not np.all(np.isfinite(error) & (error > 0)):
+            raise ValueError(f"The {panel} window requires finite positive errors")
+        data[panel + "_time"], data[panel + "_mean_flux"] = time[keep].copy(), flux[keep].copy()
+        data[panel + "_input_error"] = error
+        data[panel + "_sigma"] = np.full(len(error), np.median(error)) if len(error) else np.empty(0)
+    for panel in ("even", "odd"):
+        if len(data[panel + "_time"]) < 2:
+            raise ValueError(f"The {panel} window has fewer than two finite points")
+    data["flux"] = np.concatenate([data[panel + "_mean_flux"] for panel in PANELS])
+    data["sigma"] = np.concatenate([data[panel + "_sigma"] for panel in PANELS])
+    return data
+
+
 def _dispatch(target, adapter, *, trilegal_fname, molusc_file, N, steps, seed,
               posterior_samples, eb_eta, scenarios, missing_host_policy, epoch_sigma=None):
     N = None if N is None else _positive_integer(N, "N")
@@ -212,6 +256,8 @@ def calc_probs_folded_real(target, data, *, trilegal_fname=None, molusc_file=Non
 
     Inputs are the dictionaries returned by load_folded_real. The loader retains the
     HZ per-panel median measurement errors and cross-panel trend covariance.
+    Centred windows without a trend covariance go through folded_real_from_windows
+    and include_gp=False; Target.calc_probs does this for its original signature.
     Set primary_only explicitly when no secondary observations exist.
     The default derives x2P support from window/exposure boundaries and model
     contact times. timing_policy="legacy" restores the archived x2P center-only

@@ -9,7 +9,7 @@ from scipy.linalg import block_diag
 
 from pentaceratops import (FoldedFourierData, prepare_folded_fourier,
                            calc_probs_folded_real, calc_probs_folded_fourier, RunResult)
-from pentaceratops.hz import real_adapter
+from pentaceratops.hz import real_adapter, folded_real_from_windows
 from pentaceratops.experimental.folded_joint import full_orbit_fold
 from pentaceratops.experimental.covariance import scenario_functions, patched_engine
 from pentaceratops.likelihoods.joint_fourier import GaussianBlock, observed_covariance
@@ -106,6 +106,36 @@ def test_real_adapter_all_scenarios_preserve_mission_and_scalar_likelihood(monke
                 batch = adapter.likelihood_batch(saved["like"], physical)
             assert np.isfinite(scalar).any(), name
             np.testing.assert_allclose(batch, scalar, atol=2e-5, rtol=2e-12)
+
+
+def test_windows_are_arranged_as_folded_real_input():
+    source = synthetic_data()
+    windows = {}
+    for panel in ("even", "odd", "secondary"):
+        windows["time_"+panel], windows["flux_"+panel] = source[panel+"_time"].copy(), source[panel+"_mean_flux"].copy()
+    windows["flux_even"][3] = np.nan
+    errors = np.linspace(.001, .003, len(windows["time_odd"]))
+    data = folded_real_from_windows(period=2., exptime=.01, err_even=.002, err_odd=errors,
+                                    err_secondary=.004, **windows)
+    assert len(data["even_time"]) == len(source["even_time"])-1
+    np.testing.assert_array_equal(data["odd_sigma"], np.full(len(errors), np.median(errors)))
+    np.testing.assert_array_equal(data["odd_input_error"], errors)
+    adapter = real_adapter(data, mission="Kepler", include_gp=False)
+    assert adapter.filt == "Kepler"
+    np.testing.assert_array_equal(adapter.metric.flux, np.concatenate(
+        [np.delete(source["even_mean_flux"], 3), source["odd_mean_flux"], source["secondary_mean_flux"]]))
+    np.testing.assert_allclose(np.diag(adapter.metric.covariance), data["sigma"]**2)
+    primary = {k: v for k, v in windows.items() if not k.endswith("secondary")}
+    data = folded_real_from_windows(period=2., exptime=.01, err_even=.002, err_odd=errors, **primary)
+    assert len(data["secondary_time"]) == 0 and len(data["flux"]) == len(data["even_time"])+len(data["odd_time"])
+    real_adapter(data, mission="TESS", include_gp=False, primary_only=True)
+    with pytest.raises(ValueError, match="secondary window requires"):
+        folded_real_from_windows(period=2., exptime=.01, err_even=.002, err_odd=errors,
+                                 time_secondary=windows["time_secondary"], **primary)
+    with pytest.raises(ValueError, match="positive errors"):
+        folded_real_from_windows(period=2., exptime=.01, err_even=0., err_odd=errors, **primary)
+    with pytest.raises(ValueError, match="one value per point"):
+        folded_real_from_windows(period=2., exptime=.01, err_even=errors[:5], err_odd=errors, **primary)
 
 
 @pytest.mark.parametrize("domain", ["real", "fourier"])

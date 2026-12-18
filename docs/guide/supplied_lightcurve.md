@@ -358,7 +358,7 @@ the appropriate object directly to `evidence()`:
 
 | Existing input | Required representation |
 | --- | --- |
-| Folded subtracted data | A dictionary with period/exposure, observed even/odd/secondary panels, measurement errors, and their joint trend-covariance factor; see `load_folded_real()` |
+| Folded subtracted data | A dictionary with period/exposure, observed even/odd/secondary panels, measurement errors, and their joint trend-covariance factor; see `load_folded_real()`. Centred windows with errors only: `folded_real_from_windows()`, then `include_gp=False` |
 | Folded marginalized data | `FoldedFourierData`, containing the Gaussian data block, period/epoch, and the observation-to-fold mapping; see `prepare_folded_fourier()` |
 | Saved candidate preparation | Its `RunResult` or saved NPZ path |
 

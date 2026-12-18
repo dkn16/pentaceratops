@@ -6,7 +6,8 @@ Importing the package performs no catalogue queries or downloads.
 __version__ = "0.1.0.dev14"
 __all__ = ["Target", "calc_probs_fourier", "run_evidence", "RunResult",
            "scenario_probabilities", "calc_probs_folded_real", "calc_probs_folded_fourier",
-           "load_folded_real", "prepare_folded_fourier", "FoldedFourierData",
+           "load_folded_real", "folded_real_from_windows", "prepare_folded_fourier",
+           "FoldedFourierData",
            "run_folded_baseline", "run_prepared", "prepare_target", "load_target", "__version__"]
 
 
@@ -20,7 +21,7 @@ def __getattr__(name):
     if name == "run_folded_baseline":
         from .evidence.folded_baseline import run_folded_baseline
         return run_folded_baseline
-    if name in ("calc_probs_folded_real", "calc_probs_folded_fourier"):
+    if name in ("calc_probs_folded_real", "calc_probs_folded_fourier", "folded_real_from_windows"):
         from . import hz
         return getattr(hz, name)
     if name in ("load_folded_real", "prepare_folded_fourier", "FoldedFourierData"):

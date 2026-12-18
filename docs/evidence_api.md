@@ -34,7 +34,7 @@ package and its low-level scenario modules available.
 | Input | Python type | Likelihood |
 | --- | --- | --- |
 | The result returned by `prepare_candidate`, or its saved `.npz` path | `RunResult`, or `str`/`Path` | Subtracted or marginalized |
-| The dictionary returned by `load_folded_real` | `dict` of arrays | Subtracted |
+| The dictionary returned by `load_folded_real`, or by `folded_real_from_windows` with `include_gp=False` | `dict` of arrays | Subtracted |
 | A folded full-orbit object, or its saved directory | `FoldedFourierData`, or `str`/`Path` | Marginalized |
 
 `evidence` works out which one it was given; there is no format argument.

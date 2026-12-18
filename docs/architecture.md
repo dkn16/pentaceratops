@@ -179,10 +179,23 @@ including the historical one-factor noise normalization in `evidence.real`,
 rather than replacing it with a full Gaussian determinant. Per-host and
 per-data-set evidence-frame comparisons require consistent outer bookkeeping.
 
-**A bare `Target.calc_probs` call is not a drop-in replacement for a corrected
-fixed-trend or covariance benchmark runner.** The package warns at this entry
-point. Do not silently recompute publication FPPs from its raw `lnZ` column
-across incompatible host frames.
+**A `Target.calc_probs` call that runs this dispatcher is not a drop-in
+replacement for a corrected fixed-trend or covariance benchmark runner.** The
+package warns when it does. Do not silently recompute publication FPPs from its
+raw `lnZ` column across incompatible host frames.
+
+`Target.calc_probs` only falls back to the dispatcher when it has to. Given
+even and odd windows through its original signature, it passes them to
+`hz.folded_real_from_windows`, which arranges the even, odd and (optional)
+secondary panels with one median error per panel, and runs
+`calc_probs_folded_real(..., include_gp=False)`: the optimized adapter, the
+aperture frame, the same-data flat null and one probability table. The
+combined primary window is not fitted a second time, and the windows carry no
+trend covariance. The dispatcher is used when the parity windows are missing,
+`P_orb` is a range, a contrast curve is supplied, or `flatpriors`,
+`drop_scenario` or `assume_no_secondary_outside=False` is requested;
+`engine="optimized"` raises instead of falling back and
+`engine="compatibility"` always runs the dispatcher.
 
 `experimental.covariance.GaussianMetric` implements a same-data, flat-model-null
 log-likelihood ratio with covariance `diag(sigma**2) + U @ U.T`, preserving

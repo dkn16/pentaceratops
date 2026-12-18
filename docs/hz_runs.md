@@ -109,6 +109,30 @@ real = calc_probs_folded_real(
 print(real.output.attrs["FPP"])
 ```
 
+### Centred windows without a trend covariance
+
+Windows that are already folded and centred on each eclipse, with only a
+measurement error, use the same engine. `folded_real_from_windows` arranges
+them into the input dictionary: one median error per panel, non-finite points
+dropped, no covariance factor.
+
+```python
+from pentaceratops import folded_real_from_windows, calc_probs_folded_real
+
+data = folded_real_from_windows(
+    period=period, exptime=exptime,
+    time_even=time_even, flux_even=flux_even, err_even=err_even,
+    time_odd=time_odd, flux_odd=flux_odd, err_odd=err_odd,
+    time_secondary=time_secondary, flux_secondary=flux_secondary, err_secondary=err_secondary,
+)
+real = calc_probs_folded_real(target, data, include_gp=False, eb_eta=0.1)
+```
+
+Leave out the three secondary arguments and pass `primary_only=True` when no
+secondary window was observed. `Target.calc_probs(...)` does exactly this when
+it is called with even and odd windows through its original signature, so the
+array-based call and the prepared-input call run the same likelihood.
+
 `prepared_path` is the campaign's reference preparation NPZ;
 `posterior_path` is its paired `folded_posterior.npz`. The loader checks time,
 MAP flux, and error alignment, preserves the adopted median measurement error

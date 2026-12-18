@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from functools import wraps
 from functools import lru_cache
 import hashlib
+import inspect
 from importlib.metadata import version
 from pathlib import Path
 import platform
@@ -106,28 +107,108 @@ def calc_probs_fourier(*args, output_path=None, seed=None, timing_policy="observ
     return result
 
 
+_ENGINES = ("auto", "optimized", "compatibility")
+
+
+def _window_blockers(instance, a):
+    """Reasons the optimized folded engine cannot take this calc_probs call."""
+    reasons = []
+    parity = [a.get(f"{kind}_{panel}") for panel in ("even", "odd") for kind in ("time", "flux", "err")]
+    if any(value is None for value in parity):
+        reasons.append("the even and odd windows (time, flux, error) are not all supplied")
+    secondary = [a.get(f"{kind}_secondary") for kind in ("time", "flux", "err")]
+    if any(value is None for value in secondary) and not all(value is None for value in secondary):
+        reasons.append("the secondary window is incomplete")
+    if a.get("P_orb") is None or np.ndim(a["P_orb"]) != 0:
+        reasons.append("P_orb is not one fixed period")
+    if a.get("contrast_curve_file") is not None:
+        reasons.append("a contrast curve is supplied")
+    if a.get("flatpriors"):
+        reasons.append("flatpriors is set")
+    if a.get("drop_scenario"):
+        reasons.append("drop_scenario is set")
+    if not a.get("assume_no_secondary_outside", True):
+        reasons.append("assume_no_secondary_outside is disabled")
+    if getattr(instance, "mission", None) not in ("TESS", "Kepler", "K2"):
+        reasons.append("target.mission is not TESS, Kepler or K2")
+    return reasons
+
+
 def _target_class():
     from ._target import target
+    signature = inspect.signature(target.calc_probs)
 
     class Target(target):
-        """Catalog-backed compatibility target; construction can query services.
+        """Catalog-backed target; construction can query services.
 
-        This is not the fully corrected benchmark runner. Real-space frame/null
-        corrections and covariance orchestration still live in the research
-        workflows. Use the original numerical signature; results and sampler
-        pools are retained in ``last_run`` without changing resampling counts.
+        ``calc_probs`` keeps the original signature. Given even and odd windows
+        (and optionally a secondary window) it arranges them into the folded-real
+        input and runs the optimized engine: aperture-frame models, the same-data
+        flat null, and probabilities reported once. Calls that engine cannot take
+        fall back to the extracted research dispatcher, which does not apply the
+        frame/null corrections; ``engine`` selects either explicitly. Results and
+        sampler pools are retained in ``last_run``.
         """
 
         @wraps(target.calc_probs)
-        def calc_probs(self, *args, output_path=None, seed=None, **kwargs):
-            from .evidence import real, eclipses
+        def calc_probs(self, *args, output_path=None, seed=None, engine="auto", eb_eta=1., **kwargs):
+            if engine not in _ENGINES:
+                raise ValueError("engine must be auto, optimized or compatibility")
             if output_path is not None:
                 RunResult.check_destination(output_path)
+            if engine != "compatibility":
+                try:
+                    bound = signature.bind(self, *args, **kwargs)
+                except TypeError:
+                    bound, reasons = None, ["the call does not match the calc_probs signature"]
+                else:
+                    bound.apply_defaults()
+                    reasons = _window_blockers(self, bound.arguments)
+                if not reasons:
+                    return self._calc_probs_optimized(bound.arguments, output_path, seed, eb_eta)
+                if engine == "optimized":
+                    raise ValueError("The optimized engine cannot run this call: " + "; ".join(reasons))
+            if eb_eta != 1:
+                raise ValueError("eb_eta requires the optimized engine; the compatibility table is unweighted")
+            return self._calc_probs_compatibility(args, kwargs, output_path, seed)
+
+        def _calc_probs_optimized(self, a, output_path, seed, eb_eta):
+            from . import hz
+            molusc = a["molusc_file"]
+            if a["use_stecomp"] and molusc is None:
+                molusc = self.run_stecomp(star_age=a["stellar_age"], n_sim=a["stecomp_n_sim"],
+                                          out_path=a["stecomp_out_path"])
+            if getattr(self, "trilegal_fname", None) is None:  # Same download the original call makes.
+                from .stellar import save_trilegal
+                self.trilegal_fname = save_trilegal(self.trilegal_url, self.ID)
+            data = hz.folded_real_from_windows(
+                period=a["P_orb"], exptime=a["exptime"],
+                **{f"{kind}_{panel}": a[f"{kind}_{panel}"] for panel in ("even", "odd", "secondary")
+                   for kind in ("time", "flux", "err")})
+            if seed is None:  # Follow the caller's global generator, as the original call does.
+                seed = int(np.random.randint(0, 2**31 - 1))
+            result = hz.calc_probs_folded_real(
+                self, data, molusc_file=molusc, N=a["N"], steps=a["steps"], nsamples=a["nsamples"],
+                seed=seed, posterior_samples=a["posterior_nsamples"], eb_eta=eb_eta,
+                primary_only=not len(data["secondary_time"]), include_gp=False)
+            result.output.attrs["engine"] = "optimized_folded_real"
+            result.metadata.update(target_id=int(self.ID), engine="optimized_folded_real",
+                                   input="centred even/odd/secondary windows, per-panel median error")
+            self.probs = result.output.copy(deep=True)
+            self.FPP, self.NFPP = float(result.output.attrs["FPP"]), float(result.output.attrs["NFPP"])
+            self.last_run = result
+            if output_path is not None:
+                result.save(output_path)
+            return result
+
+        def _calc_probs_compatibility(self, args, kwargs, output_path, seed):
+            from .evidence import real, eclipses
             warnings.warn(
                 "Compatibility engine: benchmark-specific frame/null corrections and "
                 "FGP covariance orchestration are not automatically applied. "
+                "Supply even and odd windows to use the optimized engine. "
                 "See docs/architecture.md before interpreting FPP.",
-                UserWarning, stacklevel=2,
+                UserWarning, stacklevel=3,
             )
             counts = (real.POSTERIOR_NSAMPLES, eclipses.POSTERIOR_NSAMPLES)
 
@@ -153,6 +234,23 @@ def _target_class():
             if output_path is not None:
                 self.last_run.save(output_path)
             return self.last_run
+
+        calc_probs.__doc__ = (target.calc_probs.__doc__ or "") + """
+        Engine selection (keyword only):
+            engine (str): "auto" runs the optimized folded engine when the even and
+                odd windows are supplied and no option below excludes it, otherwise
+                the compatibility dispatcher; "optimized" raises instead of falling
+                back; "compatibility" always runs the original dispatcher.
+                The optimized engine fits the even, odd and secondary windows
+                (the combined primary window ``time``/``flux_0`` is not used again),
+                takes each window's median error, compares every scenario in the
+                aperture frame against the same flat null, and needs one fixed
+                ``P_orb``, no contrast curve, no ``flatpriors`` or ``drop_scenario``.
+                ``filt`` describes the contrast curve and is not used by it.
+            eb_eta (float): demographic weight of eclipsing-binary scenarios
+                (optimized engine only).
+            seed, output_path: reproducible seed and optional .npz destination.
+        """
 
     Target.__module__ = __name__
     Target.__qualname__ = "Target"

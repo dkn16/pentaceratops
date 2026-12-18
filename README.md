@@ -54,8 +54,11 @@ without a fixed three-duration timing cut. The existing ordinary-EB secondary
 penalty in folded Real is preserved. See [timing and observation coverage](docs/timing.md).
 
 Catalog downloading, transit selection, and PSD/conditional-trend preparation
-remain explicit preceding steps. The compatibility `Target.calc_probs(...)`
-interface retains its old behavior; it does not apply the corrected HZ workflow.
+remain explicit preceding steps. `Target.calc_probs(...)` keeps its original
+signature: given even and odd windows (and optionally a secondary window) it
+arranges them into the folded real-space input and runs the same optimized
+engine; other calls fall back to the compatibility dispatcher, which does not
+apply the corrected HZ workflow.
 
 ## Installation
 
@@ -166,8 +169,10 @@ The recorded compatibility interfaces `Target.calc_probs(...)` and
 `calc_probs_fourier(...)` also return `RunResult`, with a scenario table in
 `.output`. Uniform Fourier runs use one covariance across scenario families,
 with inverse-variance combination of parity folds for repeating models; see
-[Fourier weighting](docs/fourier_weighting.md). The real-space compatibility interface warns about the missing
-benchmark orchestration. Details: [results and posterior records](docs/results.md).
+[Fourier weighting](docs/fourier_weighting.md). `Target.calc_probs(...)` runs the optimized folded engine
+when it is given even and odd windows; without them it runs the real-space compatibility dispatcher and warns
+about the missing benchmark orchestration (`engine="optimized"` or `"compatibility"` selects one explicitly).
+Details: [results and posterior records](docs/results.md).
 
 ## From evidence to false-positive probability
 
