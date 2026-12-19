@@ -122,3 +122,13 @@ base-10 logarithm of the density times `r^2`. That expression overweights the
 D and B scenarios, by about a factor of five in a typical TESS field. Set
 `PENTACERATOPS_BACKGROUND_PRIOR=legacy` to restore it, for example to
 reproduce earlier results or to compare with TRICERATOPS at identical priors.
+
+In the background-binary scenarios (BEB, BEBx2P) the fainter star of the binary
+gets the flux that follows from its flux ratio to the background primary, whose
+flux is set by the sampled magnitude difference to the target. TRICERATOPS, and
+this package before December 2026, rescaled a flux fraction linearly instead,
+which makes that star too bright, and its eclipse too deep, whenever the
+background primary is intrinsically more luminous than the target. Background
+binaries were then disfavoured when the data show little or no secondary
+eclipse. Set `PENTACERATOPS_BACKGROUND_FLUX=legacy` to restore the old
+expression.

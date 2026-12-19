@@ -40,6 +40,7 @@ from ..sampling.persistent import persistent_sampling
 from .target_planet import TargetPlanet, TargetPlanetLikelihood, run_target_planet
 from ..likelihoods.real import *
 from ..priors import *
+from ..stellar import background_companion_fraction
 from ..stellar import (
     stellar_relations, flux_relation, nearest_ldc_coefficients
 )
@@ -1832,8 +1833,7 @@ def lnZ_BEB(time: np.ndarray, flux: np.ndarray, sigma: float,
             fr_p_obs = fr_primary_T[idx]
             fr_p_bound = flux_relation(Mbg)/(flux_relation(Mbg)+flux_relation(np.array([M_s])))
             fr_eb_bound = flux_relation(M2)/(flux_relation(M2)+flux_relation(np.array([M_s])))
-            distance_correction = np.divide(fr_p_obs, fr_p_bound, out=np.zeros_like(fr_p_obs), where=fr_p_bound>0)
-            fr_eb_obs = fr_eb_bound * distance_correction
+            fr_eb_obs = background_companion_fraction(fr_p_obs, fr_p_bound, fr_eb_bound)
             # The twin prior transform already changes P_fold to 2P.
             P_eff = P
             a_arr = ((G*(Mbg+M2)*Msun)/(4*pi**2)*(P_eff*86400)**2)**(1/3)

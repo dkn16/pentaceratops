@@ -7,6 +7,7 @@ change the scientific model. Discrete background lookups are cached once.
 import inspect
 import numpy as np
 from ..evidence.scenario import ScenarioLikelihood
+from ..stellar import background_companion_fraction
 from ..priors import background_count_lnprior
 
 
@@ -87,8 +88,7 @@ class PhysicalBatch:
         else:
             f = 10**(dm/2.5)/(1+10**(dm/2.5))
             bound = self.flux_fraction(mass, c['M_s'], c['filt'])
-            eb = self.flux_fraction(secondary_mass, c['M_s'], c['filt'])
-            eb *= np.divide(f, bound, out=np.zeros(len(f)), where=bound>0)
+            eb = background_companion_fraction(f, bound, self.flux_fraction(secondary_mass, c['M_s'], c['filt']))
             combined = f/(1-f)+eb/(1-eb)
             dm_comb = 2.5*np.log10(combined)
             prior = np.minimum(0., self.g['lnprior_background'](c['N_comp'], abs(dm_comb), c['separations'], c['contrasts']))
@@ -150,7 +150,7 @@ class PhysicalBatch:
             feb = self.flux_fraction(secondary_mass,mstar)
             if self.family == 'B':
                 bound = self.flux_fraction(mass,mstar)
-                feb *= np.divide(comp,bound,out=np.zeros(n),where=bound>0)
+                feb = background_companion_fraction(comp, bound, feb)
                 prior = self.background_binary_prior(index,mass,secondary_mass)
             r2,total_mass = reb*g['Rsun'],mass+secondary_mass
             rp = np.zeros(n)

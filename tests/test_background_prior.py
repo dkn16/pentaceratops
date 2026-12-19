@@ -46,3 +46,51 @@ def test_background_host_weight(monkeypatch):
     assert np.isneginf(weight[2])          # brighter than the target: excluded
     monkeypatch.setenv("PENTACERATOPS_BACKGROUND_PRIOR", "legacy")
     np.testing.assert_allclose(host.weight(np.array([0, 1]), None, None, None), np.log10((4000 / 0.1) * (2.2 / 3600) ** 2))
+
+
+def test_background_companion_flux_follows_the_binary_flux_ratio(monkeypatch):
+    from pentaceratops.stellar import background_companion_fraction, flux_relation
+    monkeypatch.delenv("PENTACERATOPS_BACKGROUND_FLUX", raising=False)
+    target, primary, secondary = (flux_relation(np.array([m]))[0] for m in (0.5, 1.0, 0.6))
+    observed = 0.02                                   # background primary: 2% of (primary + target)
+    bound_p, bound_s = primary / (primary + target), secondary / (secondary + target)
+    fraction = background_companion_fraction(np.array([observed]), np.array([bound_p]), np.array([bound_s]))[0]
+    relative = fraction / (1 - fraction)              # fainter star / target
+    assert relative == pytest.approx((secondary / primary) * observed / (1 - observed), rel=1e-12)
+    assert relative < observed / (1 - observed)       # never brighter than its primary
+    # the same binary seen ten times fainter: both stars scale together
+    fainter = background_companion_fraction(np.array([observed / 10]), np.array([bound_p]), np.array([bound_s]))[0]
+    assert (fainter / (1 - fainter)) / ((observed / 10) / (1 - observed / 10)) == pytest.approx(secondary / primary, rel=1e-12)
+    assert background_companion_fraction(np.array([0.1]), np.array([0.0]), np.array([0.2]))[0] == 0.0
+    assert np.ndim(background_companion_fraction(observed, bound_p, bound_s)) == 0
+
+
+def test_legacy_background_companion_flux(monkeypatch):
+    from pentaceratops.stellar import background_companion_fraction, flux_relation
+    target, primary, secondary = (flux_relation(np.array([m]))[0] for m in (0.5, 1.0, 0.6))
+    observed, bound_p, bound_s = 0.02, primary / (primary + target), secondary / (secondary + target)
+    monkeypatch.setenv("PENTACERATOPS_BACKGROUND_FLUX", "legacy")
+    legacy = background_companion_fraction(np.array([observed]), np.array([bound_p]), np.array([bound_s]))[0]
+    assert legacy == bound_s * observed / bound_p     # the inherited expression, bit for bit
+    monkeypatch.delenv("PENTACERATOPS_BACKGROUND_FLUX")
+    corrected = background_companion_fraction(np.array([observed]), np.array([bound_p]), np.array([bound_s]))[0]
+    assert legacy > corrected                          # the inherited value is too bright behind a fainter target
+    monkeypatch.setenv("PENTACERATOPS_BACKGROUND_FLUX", "old")
+    with pytest.raises(ValueError):
+        background_companion_fraction(observed, bound_p, bound_s)
+
+
+def test_background_host_secondary_flux(monkeypatch):
+    from pentaceratops.models.hosts import Star
+    from pentaceratops.models.populations import BackgroundHost
+    from pentaceratops.stellar import flux_relation
+    monkeypatch.delenv("PENTACERATOPS_BACKGROUND_FLUX", raising=False)
+    host = BackgroundHost.__new__(BackgroundHost)
+    object.__setattr__(host, "target", Star(0.5, None, None, None, None))
+    object.__setattr__(host, "fractions", np.array([0.02, 0.3]))
+    object.__setattr__(host, "companion_is_host", True)
+    star = Star(np.array([1.0, 0.9]), None, None, None, None)
+    mass = np.array([0.6, 0.45])
+    fraction = host.secondary_flux(np.array([0, 1]), star, mass)
+    np.testing.assert_allclose(fraction / (1 - fraction),
+                               flux_relation(mass) / flux_relation(star.mass) * host.fractions / (1 - host.fractions), rtol=1e-12)

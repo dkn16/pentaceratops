@@ -1,3 +1,4 @@
+import os
 import numpy as np
 from pandas import read_csv
 from astropy import constants
@@ -203,6 +204,55 @@ flux_nodes_K = np.array([
 flux_spline_K = InterpolatedUnivariateSpline(
     Mass_nodes_K, flux_nodes_K
     )
+
+
+def legacy_background_flux():
+    """True when PENTACERATOPS_BACKGROUND_FLUX=legacy.
+
+    "corrected" gives the fainter star of a background binary the flux that
+    follows from its flux ratio to the background primary. "legacy" restores
+    the expression inherited from TRICERATOPS, which rescales a flux fraction
+    linearly and makes that star too bright when the background primary is
+    intrinsically more luminous than the target. Use it only to reproduce
+    results computed before the fix or to compare with TRICERATOPS.
+    """
+    value = os.environ.get("PENTACERATOPS_BACKGROUND_FLUX", "corrected")
+    if value not in {"corrected", "legacy"}:
+        raise ValueError(f"Unknown PENTACERATOPS_BACKGROUND_FLUX: {value}")
+    return value == "legacy"
+
+
+def background_companion_fraction(fr_p_obs, fr_p_bound, fr_eb_bound):
+    """Flux fraction of the fainter star of a background eclipsing binary.
+
+    Args:
+        fr_p_obs: observed flux of the background primary as a fraction of
+                  (primary + target).
+        fr_p_bound: the same fraction if the primary were at the target's
+                    distance, from the mass-flux relation.
+        fr_eb_bound: that fraction for the fainter star.
+    Returns:
+        Flux of the fainter star as a fraction of (itself + target), the
+        convention of ``EB_fluxratio``.
+
+    The two stars of the binary are at the same distance, so their flux ratio
+    is the intrinsic one, F2/F1 = [fr_eb_bound/(1-fr_eb_bound)] /
+    [fr_p_bound/(1-fr_p_bound)], and the fainter star's flux relative to the
+    target is that ratio times fr_p_obs/(1-fr_p_obs).
+    """
+    fr_p_obs = np.asarray(fr_p_obs, dtype=float)
+    fr_p_bound = np.asarray(fr_p_bound, dtype=float)
+    fr_eb_bound = np.asarray(fr_eb_bound, dtype=float)
+    shape = np.broadcast(fr_p_obs, fr_p_bound, fr_eb_bound).shape
+    if legacy_background_flux():
+        return fr_eb_bound * np.divide(fr_p_obs, fr_p_bound, out=np.zeros(shape), where=fr_p_bound > 0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ratio = (fr_eb_bound / (1 - fr_eb_bound)) / (fr_p_bound / (1 - fr_p_bound))
+        relative = ratio * fr_p_obs / (1 - fr_p_obs)
+        fraction = np.where(np.isinf(relative), 1.0, relative / (1 + relative))
+    result = np.where((fr_p_bound > 0) & np.isfinite(fraction), fraction, 0.0)
+    return result if result.ndim else result[()]
+
 
 def flux_relation(Masses: np.array, filt: str = "TESS"):
     """

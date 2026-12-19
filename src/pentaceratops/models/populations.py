@@ -9,7 +9,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..priors import background_count_lnprior, lnprior_background
-from ..stellar import flux_relation
+from ..stellar import background_companion_fraction, flux_relation
 from .hosts import G, MSUN, RSUN, KnownHost, Star
 
 
@@ -126,13 +126,7 @@ class BackgroundHost:
         fraction = known.flux_fraction(mass)
         if self.companion_is_host:
             bound = known.flux_fraction(star.mass)
-            correction = np.divide(
-                self.dilution(coordinate, star),
-                bound,
-                out=np.zeros_like(bound, dtype=float),
-                where=bound > 0,
-            )
-            fraction = fraction * correction
+            fraction = background_companion_fraction(self.dilution(coordinate, star), bound, fraction)
         return fraction
 
     def weight(self, coordinate, star, secondary_mass, prior):
@@ -146,10 +140,7 @@ class BackgroundHost:
                 fp = 10 ** (dm / 2.5) / (1 + 10 ** (dm / 2.5))
                 known = KnownHost(self.target)
                 bound = known.flux_fraction(star.mass, self.filt)
-                correction = np.divide(
-                    fp, bound, out=np.zeros_like(bound, dtype=float), where=bound > 0
-                )
-                feb = known.flux_fraction(secondary_mass, self.filt) * correction
+                feb = background_companion_fraction(fp, bound, known.flux_fraction(secondary_mass, self.filt))
                 measured = 2.5 * np.log10(fp / (1 - fp) + feb / (1 - feb))
             result = np.minimum(
                 0.0,
