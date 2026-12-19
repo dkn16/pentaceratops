@@ -30,6 +30,12 @@ def test_numerical_function_bodies_unchanged(reference_root, old, new):
         source = source.replace(
             "cov_matrix = np.cov(pool_us, rowvar=False, aweights=weights_norm)",
             "cov_matrix = np.atleast_2d(np.cov(pool_us, rowvar=False, aweights=weights_norm))")
+    if old == "priors":
+        # Deliberate change: the background weight is the natural log of the
+        # expected star count in the circle (was log10 of density * r^2).
+        source = source.replace(
+            "lnprior_bg = np.log10((N_comp/0.1) * (1/3600)**2 * seps**2)",
+            "lnprior_bg = background_count_lnprior(N_comp, seps)")
     old_tree = ast.parse(source)
     new_path = Path(pentaceratops.__file__).parent.joinpath(*new.split(".")).with_suffix(".py")
     new_tree = ast.parse(new_path.read_text())
@@ -38,6 +44,8 @@ def test_numerical_function_bodies_unchanged(reference_root, old, new):
     # The opt-in observed-data dispatcher is new; every preserved function is
     # still required and every one of its numerical bodies is checked below.
     additions = {"calc_probs_joint_fourier"} if new == "fourier" else set()
+    if new == "priors":
+        additions = {"legacy_background_prior", "background_count_lnprior"}
     assert set(after) == set(before) | additions
     for name, node in before.items():
         if name.startswith("lnZ_") and new in {

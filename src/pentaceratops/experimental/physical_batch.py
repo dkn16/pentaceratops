@@ -1,12 +1,13 @@
 """Strict vector physics for all 15 target families (neighbors reuse T).
 
 This reproduces the pinned scalar engine, including its flux conventions,
-base-10 background prior and scenario-dependent collision rules. It does not
+background prior and scenario-dependent collision rules. It does not
 change the scientific model. Discrete background lookups are cached once.
 """
 import inspect
 import numpy as np
 from ..evidence.scenario import ScenarioLikelihood
+from ..priors import background_count_lnprior
 
 
 def closure(fn):
@@ -82,7 +83,7 @@ class PhysicalBatch:
         c = self.bg_prior
         dm = self.background_dm[index]
         if c['separations'] is None:
-            prior = np.full(len(index), min(0., np.log10((c['N_comp']/.1)*(1/3600)**2*2.2**2)))
+            prior = np.full(len(index), min(0., float(background_count_lnprior(c['N_comp'], 2.2))))
         else:
             f = 10**(dm/2.5)/(1+10**(dm/2.5))
             bound = self.flux_fraction(mass, c['M_s'], c['filt'])

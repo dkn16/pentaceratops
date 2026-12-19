@@ -17,4 +17,7 @@ def reference_root(request):
     root = Path(value).resolve()
     if not (root / "triceratops" / "triceratops_new.py").is_file():
         pytest.fail(f"Not a research engine checkout: {root}")
+    # The preserved engine has the inherited background weight; compare like with like.
+    monkeypatch = request.getfixturevalue("monkeypatch")
+    monkeypatch.setenv("PENTACERATOPS_BACKGROUND_PRIOR", "legacy")
     return root

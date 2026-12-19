@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..priors import lnprior_background
+from ..priors import background_count_lnprior, lnprior_background
 from ..stellar import flux_relation
 from .hosts import G, MSUN, RSUN, KnownHost, Star
 
@@ -139,7 +139,7 @@ class BackgroundHost:
         dm = self.delta_mag[np.asarray(coordinate).astype(int)]
         n = len(self.fractions)
         if self.separations is None:
-            result = np.full_like(dm, min(0.0, np.log10((n / 0.1) * (1 / 3600) ** 2 * 2.2**2)))
+            result = np.full_like(dm, min(0.0, float(background_count_lnprior(n, 2.2))))
         else:
             measured = dm
             if self.companion_is_host and secondary_mass is not None:

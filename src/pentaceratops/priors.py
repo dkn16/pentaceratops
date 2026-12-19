@@ -1,3 +1,5 @@
+import os
+
 import numpy as np
 from scipy.stats import beta, powerlaw
 from astropy import constants
@@ -994,6 +996,37 @@ def lnprior_bound_EB(M_s: float, plx: float, delta_mags: np.array,
 
     return lnprior_bound
 
+def legacy_background_prior():
+    """True when PENTACERATOPS_BACKGROUND_PRIOR=legacy.
+
+    The default ("corrected") weights an unresolved background star by the
+    natural log of the expected number of such stars inside the allowed
+    circle. "legacy" restores the expression inherited from TRICERATOPS, a
+    base-10 logarithm of density times r^2 (no pi) added to natural-log
+    likelihoods. Use it only to reproduce results computed before the fix or
+    to compare with TRICERATOPS at identical priors.
+    """
+    value = os.environ.get("PENTACERATOPS_BACKGROUND_PRIOR", "corrected")
+    if value not in {"corrected", "legacy"}:
+        raise ValueError(f"Unknown PENTACERATOPS_BACKGROUND_PRIOR: {value}")
+    return value == "legacy"
+
+
+def background_count_lnprior(N_comp, radius_arcsec):
+    """Log prior weight of one unresolved background star.
+
+    This is the natural log of the expected number of background stars
+    within ``radius_arcsec`` of the target: ``N_comp`` stars in the 0.1 deg^2
+    TRILEGAL field times the area ``pi * r^2``. It is not capped here; callers
+    cap it at zero.
+    """
+    radius_deg = np.asarray(radius_arcsec, dtype=float) / 3600
+    with np.errstate(divide="ignore"):
+        if legacy_background_prior():
+            return np.log10((N_comp / 0.1) * radius_deg**2)
+        return np.log((N_comp / 0.1) * np.pi * radius_deg**2)
+
+
 def lnprior_background(N_comp: int, delta_mags: np.array,
                        separations: np.array,
                        contrasts: np.array):
@@ -1012,5 +1045,5 @@ def lnprior_background(N_comp: int, delta_mags: np.array,
                             a background star.
     """
     seps = separation_at_contrast(delta_mags, separations, contrasts)
-    lnprior_bg = np.log10((N_comp/0.1) * (1/3600)**2 * seps**2)
+    lnprior_bg = background_count_lnprior(N_comp, seps)
     return lnprior_bg

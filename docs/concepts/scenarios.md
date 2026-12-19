@@ -113,3 +113,12 @@ appendix. Two inputs to the priors come from the stellar field:
 - an optional **companion population** (`molusc_file`), a prepared sample of
   bound companions for this target, for example one conditioned on its Gaia
   astrometry, used in place of the analytic companion prior.
+
+Each background star is weighted by the natural log of the expected number of
+such stars inside the allowed circle around the target: the TRILEGAL surface
+density times `pi r^2`, with `r = 2.2` arcsec or the limiting separation of a
+contrast curve. TRICERATOPS, and this package before December 2026, used a
+base-10 logarithm of the density times `r^2`. That expression overweights the
+D and B scenarios, by about a factor of five in a typical TESS field. Set
+`PENTACERATOPS_BACKGROUND_PRIOR=legacy` to restore it, for example to
+reproduce earlier results or to compare with TRICERATOPS at identical priors.
