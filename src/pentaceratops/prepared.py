@@ -19,6 +19,7 @@ COMMON_DEFAULTS = dict(N=None, steps=None, seed=42, posterior_samples=2000,
                        free_epoch=False, epoch_sigma=None)
 COMMON_OPTIONS = set(COMMON_DEFAULTS) | {"nsamples", "scenarios", "filt"}
 REAL_OPTIONS = {"primary_only", "include_gp", "timing_policy"}
+FOURIER_OPTIONS = {"fold"}   # how a candidate preparation is folded: "fast" or "accurate"
 # Public likelihood names follow the paper. "real" and "fourier" are the earlier names of the same two
 # likelihoods; they remain accepted and are the internal labels used below.
 LIKELIHOOD_NAMES = {"subtracted": "real", "marginalized": "fourier", "real": "real", "fourier": "fourier"}
@@ -102,11 +103,13 @@ def _stellar_parameters(target, missing_host_policy):
 
 def _options(domain, settings):
     domain = likelihood_domain(domain)
-    allowed = COMMON_OPTIONS | (REAL_OPTIONS if domain == "real" else set())
+    allowed = COMMON_OPTIONS | (REAL_OPTIONS if domain == "real" else FOURIER_OPTIONS)
     _keys(settings, allowed, "settings")
     options = dict(COMMON_DEFAULTS, nsamples=20 if domain == "real" else 7)
     if domain == "real":
         options.update(primary_only=False, include_gp=True, timing_policy="observed")
+    else:
+        options.update(fold="fast")
     options.update(settings)
     for key in ("N", "steps", "nsamples", "posterior_samples"):
         if key in ("N", "steps") and options[key] is None:
@@ -127,6 +130,9 @@ def _options(domain, settings):
                 raise ValueError(f"{key} must be a boolean")
         if options["timing_policy"] not in ("observed", "legacy"):
             raise ValueError("timing_policy must be observed or legacy")
+    else:
+        from .preprocessing.folded_covariance import check_fold
+        check_fold(options["fold"])
     from .evidence.joint_fourier import resolve_epoch_sigma
     resolve_epoch_sigma(options["free_epoch"], options["epoch_sigma"])
     selected = options.get("scenarios")
@@ -142,7 +148,7 @@ def evidence(prepared, *, target, likelihood="subtracted", N=None, steps=None, n
              seed=42, posterior_samples=2000, parity="profile", eb_eta=1.,
              trilegal_fname=None, molusc_file=None, filt=None, scenarios=None,
              missing_host_policy="error", primary_only=None, include_gp=None,
-             timing_policy=None, free_epoch=None, epoch_sigma=None, output_path=None):
+             timing_policy=None, free_epoch=None, epoch_sigma=None, fold=None, output_path=None):
     """Return evidence, FPPs and posterior pools for preprocessed photometry.
 
     Import with ``from pentaceratops.evidence import evidence``. ``prepared``
@@ -172,13 +178,21 @@ def evidence(prepared, *, target, likelihood="subtracted", N=None, steps=None, n
     free_epoch=True (default False) samples a transit-time offset from the
     supplied epoch in every scenario, with a zero-mean Gaussian prior of width
     epoch_sigma in days (default 3 minutes). It applies to both likelihoods.
+
+    fold applies to the marginalized likelihood when the fold is built here
+    from a candidate bundle. "fast" (default) averages the observations of each
+    phase bin with equal weights. "accurate" weights them by the inverse noise
+    covariance of their sector, which keeps the information of the unfolded
+    observations; preparation is slower, sampling costs the same. A ready
+    FoldedFourierData already has its fold, so supplying fold with one is an
+    error.
     """
     settings = dict(N=N, steps=steps, seed=seed, posterior_samples=posterior_samples,
                     parity=parity, eb_eta=eb_eta, missing_host_policy=missing_host_policy)
     for key, value in (("nsamples", nsamples), ("filt", filt), ("scenarios", scenarios),
                        ("primary_only", primary_only), ("include_gp", include_gp),
                        ("timing_policy", timing_policy), ("free_epoch", free_epoch),
-                       ("epoch_sigma", epoch_sigma)):
+                       ("epoch_sigma", epoch_sigma), ("fold", fold)):
         if value is not None:
             settings[key] = value
     domain = likelihood_domain(likelihood)
@@ -228,10 +242,13 @@ def evidence(prepared, *, target, likelihood="subtracted", N=None, steps=None, n
         if candidate.get("mission") != mission or candidate.get("host_id") != target_id:
             raise ValueError("Prepared candidate and target/mission do not match")
         from .preprocessing.evidence_inputs import candidate_folded_real, candidate_folded_fourier
-        prepare = candidate_folded_real if domain == "real" else candidate_folded_fourier
         preparation_metadata = snapshot(prepared.metadata)
-        data, kind = prepare(prepared), "candidate"
+        data = (candidate_folded_real(prepared) if domain == "real"
+                else candidate_folded_fourier(prepared, fold=options["fold"]))
+        kind = "candidate"
     elif isinstance(prepared, FoldedFourierData) and domain == "fourier":
+        if "fold" in settings:
+            raise ValueError("fold applies to candidate bundles; a FoldedFourierData is already folded")
         data, kind = prepared, "folded_fourier"
     elif isinstance(prepared, dict) and domain == "real":
         data, kind = prepared, "folded_real"
@@ -240,7 +257,8 @@ def evidence(prepared, *, target, likelihood="subtracted", N=None, steps=None, n
                         "or FoldedFourierData/directory matching the likelihood")
     calculate = hz.calc_probs_folded_real if domain == "real" else hz.calc_probs_folded_fourier
     result = calculate(host, data, trilegal_fname=str(population),
-                       molusc_file=None if molusc is None else str(molusc), **options)
+                       molusc_file=None if molusc is None else str(molusc),
+                       **{key: value for key, value in options.items() if key != "fold"})
     result.metadata["evidence_call"] = dict(input_format=kind, likelihood=PAPER_NAMES[domain],
         resolved_settings=options, files=provenance, preparation_metadata=preparation_metadata,
         output_path=None if destination is None else str(destination))
@@ -270,7 +288,7 @@ def run_prepared(config_path, *, likelihood=None, output_path=None, **overrides)
     if mission not in ("TESS", "Kepler", "K2"):
         raise ValueError("mission must be TESS, Kepler, or K2")
     domain = likelihood_domain(config.get("likelihood", "subtracted") if likelihood is None else likelihood)
-    allowed = COMMON_OPTIONS | (REAL_OPTIONS if domain == "real" else set())
+    allowed = COMMON_OPTIONS | (REAL_OPTIONS if domain == "real" else FOURIER_OPTIONS)
     settings = config.get("settings", {})
     _keys(settings, allowed, "settings")
     _keys(overrides, allowed, "overrides")
@@ -315,15 +333,18 @@ def run_prepared(config_path, *, likelihood=None, output_path=None, **overrides)
         candidate = saved.metadata.get("settings", {}).get("candidate", {})
         if candidate.get("mission") != mission or candidate.get("host_id") != config["target_id"]:
             raise ValueError("Prepared candidate and configured target/mission do not match")
-        prepare = candidate_folded_real if domain == "real" else candidate_folded_fourier
-        data = prepare(saved)
+        data = (candidate_folded_real(saved) if domain == "real"
+                else candidate_folded_fourier(saved, fold=options["fold"]))
     elif kind == "folded_real":
         data = load_folded_real(paths["prepared"], paths["posterior"],
                                 primary_only=options["primary_only"])
     else:
+        if "fold" in settings or "fold" in overrides:
+            raise ValueError("fold applies to candidate bundles; a saved folded directory is already folded")
         data = FoldedFourierData.load(paths["directory"])
     result = evidence(data, target=target, likelihood=domain, trilegal_fname=str(population),
-                       molusc_file=None if molusc is None else str(molusc), **options)
+                       molusc_file=None if molusc is None else str(molusc),
+                       **{key: value for key, value in options.items() if key != "fold"})
     result.metadata["prepared_run"] = dict(schema_version=1, likelihood=PAPER_NAMES[domain], input_format=kind,
         configuration=config, resolved_settings=options, files=provenance, output_path=str(destination),
         preparation="fixed saved PSD; no detrending refit" if kind == "candidate" else "loaded prepared likelihood inputs")

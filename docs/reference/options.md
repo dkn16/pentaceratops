@@ -18,6 +18,7 @@ block of the [command-line configuration](../evidence_command.md).
 | `scenarios` | all | List of scenario labels to fit. A subset gives a conditional FPP. | [Scenarios](../concepts/scenarios.md#fitting-a-subset-of-scenarios) |
 | `free_epoch` | `False` | Sample a transit-time offset from the supplied epoch. | [Transit-time offset](../concepts/likelihoods.md#transit-time-offset) |
 | `epoch_sigma` | 3 minutes | Width of the Gaussian prior on that offset, **in days**. Only valid with `free_epoch=True`. | |
+| `fold` | `"fast"` | Marginalized likelihood, candidate bundles only: how the observations of a phase bin are combined, `"fast"` (equal weights) or `"accurate"` (weighted by the inverse noise covariance). | [Folding](../concepts/likelihoods.md#folding-fast-or-accurate) |
 | `parity` | `"profile"` | How the two eclipse assignments of period-doubled scenarios are combined: `"profile"` or `"marginalize"`. | [Parity](../concepts/likelihoods.md#parity) |
 | `filt` | from mission | Bandpass for limb darkening: TESS for TESS targets, Kepler otherwise. | |
 

@@ -359,7 +359,7 @@ the appropriate object directly to `evidence()`:
 | Existing input | Required representation |
 | --- | --- |
 | Folded subtracted data | A dictionary with period/exposure, observed even/odd/secondary panels, measurement errors, and their joint trend-covariance factor; see `load_folded_real()`. Centred windows with errors only: `folded_real_from_windows()`, then `include_gp=False` |
-| Folded marginalized data | `FoldedFourierData`, containing the Gaussian data block, period/epoch, and the observation-to-fold mapping; see `prepare_folded_fourier()` |
+| Folded marginalized data | `FoldedFourierData`, containing the Gaussian data block, period/epoch, and the observation-to-fold mapping; see `prepare_folded_fourier()`. With a fold and its covariance (or inverse covariance) computed elsewhere, and no power spectrum: `folded_from_covariance()` |
 | Saved candidate preparation | Its `RunResult` or saved NPZ path |
 
 Independent white noise is a valid explicitly chosen synthetic noise model.

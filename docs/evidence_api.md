@@ -94,6 +94,43 @@ prepared = FoldedFourierData.load("/path/to/folded_fourier")
 results = evidence(prepared, target=target, likelihood="marginalized", eb_eta=0.1)
 ```
 
+### A fold with its own covariance
+
+The marginalized likelihood normally builds the noise covariance of the fold
+from a power spectrum. If you already have a fold at twice the period and its
+noise matrix, pass them directly; no power spectrum is involved:
+
+```python
+from pentaceratops import folded_from_covariance
+from pentaceratops.evidence import evidence
+
+prepared = folded_from_covariance(
+    native_time,            # true time of every observed exposure [days]
+    bin_index,              # folded bin of every exposure, 0 .. m-1
+    folded_flux,            # relative flux of the m bins, baseline 1
+    period=period_days, epoch=epoch_days, exptime=exposure_days,
+    precision=inverse_covariance,   # or covariance=...
+)
+results = evidence(prepared, target=target, likelihood="marginalized", eb_eta=0.1)
+```
+
+Give `covariance` (positive definite) or `precision` (the inverse covariance),
+not both. The inverse covariance may be singular, for example when the mean
+level of each sector has been marginalized; the likelihood then ignores a
+constant added to the model. Bayes factors and FPPs are unaffected by this, but
+`lnZ` and `null_loglike` are then defined on the informative directions only
+and are not comparable with a run that used a full covariance.
+
+Each scenario's light curve is computed at every `native_time` and averaged
+into the bins before it is compared with `folded_flux`. The average is an equal
+share per exposure unless `weights` is given. This is exact when the fold is
+that same average of the exposures. For a fold weighted by the noise covariance
+it is an approximation: the model is treated as constant within a bin, so keep
+the bins well below the transit duration.
+
+The matrix and the flux must be in relative-flux units, the times in the time
+system of the epoch, and the fold at twice the period.
+
 The paired subtracted-likelihood files and the folded full-orbit directory are different formats from
 the candidate-script bundle. See [folded HZ preparation](hz_runs.md) for how
 those likelihood-ready products are constructed.

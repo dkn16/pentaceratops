@@ -93,7 +93,8 @@ preparation. See [likelihood-ready folded inputs](../hz_runs.md).
 ```python
 from pentaceratops import (
     calc_probs_folded_real, calc_probs_folded_fourier,
-    load_folded_real, folded_real_from_windows, prepare_folded_fourier, FoldedFourierData,
+    load_folded_real, folded_real_from_windows, prepare_folded_fourier, folded_from_covariance,
+    FoldedFourierData,
 )
 ```
 
@@ -106,6 +107,8 @@ from pentaceratops import (
 ::: pentaceratops.hz.folded_real_from_windows
 
 ::: pentaceratops.preprocessing.folded.prepare_folded_fourier
+
+::: pentaceratops.preprocessing.folded.folded_from_covariance
 
 ## Sampling policy
 

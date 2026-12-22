@@ -316,7 +316,7 @@ def calc_probs_folded_fourier(target, folded, *, trilegal_fname=None, molusc_fil
                     timing_policy="observed", max_anomaly_shift=None,
                     free_epoch=epoch_sigma is not None, epoch_sigma=epoch_sigma,
                     exptime=folded.block.exptime, local_windows=False,
-                    covariance="sum_s A_s C_s A_s.T", model="A m(native exposures)",
+                    covariance=folded.noise_model, model="A m(native exposures)",
                     native_time=folded.native_time, bin_index=folded.bin_index,
                     weights=folded.weights, observation_time=folded.block.time,
                     observation_flux=folded.block.flux)

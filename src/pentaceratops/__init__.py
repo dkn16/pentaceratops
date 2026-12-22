@@ -7,7 +7,7 @@ __version__ = "0.1.0.dev14"
 __all__ = ["Target", "calc_probs_fourier", "run_evidence", "RunResult",
            "scenario_probabilities", "calc_probs_folded_real", "calc_probs_folded_fourier",
            "load_folded_real", "folded_real_from_windows", "prepare_folded_fourier",
-           "FoldedFourierData",
+           "folded_from_covariance", "FoldedFourierData",
            "run_folded_baseline", "run_prepared", "prepare_target", "load_target", "__version__"]
 
 
@@ -24,7 +24,8 @@ def __getattr__(name):
     if name in ("calc_probs_folded_real", "calc_probs_folded_fourier", "folded_real_from_windows"):
         from . import hz
         return getattr(hz, name)
-    if name in ("load_folded_real", "prepare_folded_fourier", "FoldedFourierData"):
+    if name in ("load_folded_real", "prepare_folded_fourier", "folded_from_covariance",
+                "FoldedFourierData"):
         from .preprocessing import folded
         return getattr(folded, name)
     if name == "run_evidence":

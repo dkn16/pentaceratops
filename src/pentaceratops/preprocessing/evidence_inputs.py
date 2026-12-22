@@ -6,10 +6,10 @@ from .candidate import PANELS, assignments, phase, sample_times
 from .catalog import Candidate
 from .flux import require_aperture_frame
 from .folded import FoldedFourierData
-from .folded_covariance import propagate_fourier_covariance
+from .folded_covariance import propagate_fourier_covariance, WeightedFold, check_fold, NOISE_MODELS
 from .posterior import conditional_posterior
 from ..experimental.folded_joint import full_orbit_fold
-from ..likelihoods.joint_fourier import GaussianBlock, total_fft_power
+from ..likelihoods.joint_fourier import GaussianBlock, total_fft_power, observed_covariance
 
 
 def candidate_state(saved):
@@ -139,13 +139,18 @@ def candidate_folded_real(saved):
     return data
 
 
-def candidate_folded_fourier(saved):
+def candidate_folded_fourier(saved, fold="fast"):
     """Fold raw observed aperture flux at 2P and propagate the saved full PSD.
 
-    Uses FFT covariance products; no native dense covariance or per-sector
-    inverse is built. The DC prior equals the lowest-frequency total power,
-    as in prepare_sector. Measurement white noise enters exactly once.
+    fold="fast" averages the observations of each bin with equal weights and
+    uses the covariance of those averages, A C A.T, from FFT covariance
+    products; no native dense covariance or per-sector inverse is built.
+    fold="accurate" weights the observations by the inverse noise covariance
+    of their sector (see WeightedFold); it inverts one dense covariance per
+    sector. The DC prior equals the lowest-frequency total power, as in
+    prepare_sector. Measurement white noise enters exactly once.
     """
+    check_fold(fold)
     ephem, _, segments, _, dt = candidate_state(saved)
     # True mean sample times, not grid nodes: the model is scored at these times. Bundles saved before
     # true_time existed fall back to the grid.
@@ -153,7 +158,8 @@ def candidate_folded_fourier(saved):
     flux = np.concatenate([s["raw_flux"][s["observed"]]/s["center"] for s in segments])
     operator, centers, bins, weights = full_orbit_fold(times, ephem.period_days,
                                                       ephem.epoch_relative, dt)
-    covariance = np.zeros((len(centers), len(centers)))
+    covariance = np.zeros((len(centers), len(centers))) if fold == "fast" else None
+    weighted = WeightedFold(len(centers)) if fold == "accurate" else None
     start = 0
     for sector in segments:
         indices = np.flatnonzero(sector["observed"])
@@ -162,10 +168,17 @@ def candidate_folded_fourier(saved):
         dc = (sector["stellar_psd"][0]+length*sector["white_variance"])*scale**2
         power = total_fft_power(sector["stellar_psd"], sector["white_variance"],
                                 length, scale, dc_power=dc)
-        sector_operator = coo_matrix((weights[start:stop], (bins[start:stop], indices)),
-                                     shape=(len(centers), length)).tocsr()
-        covariance += propagate_fourier_covariance(power, length, sector_operator)
+        if fold == "accurate":
+            weighted.add(observed_covariance(power, length, indices), flux[start:stop]-1, bins[start:stop])
+        else:
+            sector_operator = coo_matrix((weights[start:stop], (bins[start:stop], indices)),
+                                         shape=(len(centers), length)).tocsr()
+            covariance += propagate_fourier_covariance(power, length, sector_operator)
         start = stop
-    folded_flux = 1+np.asarray(operator @ (flux-1)).ravel()
-    block = GaussianBlock.from_covariance(centers, folded_flux, covariance, dt)
-    return FoldedFourierData(block, times, bins, weights, ephem.period_days, ephem.epoch_relative)
+    if fold == "accurate":
+        block, weights = weighted.block(centers, dt), weighted.weights
+    else:
+        folded_flux = 1+np.asarray(operator @ (flux-1)).ravel()
+        block = GaussianBlock.from_covariance(centers, folded_flux, covariance, dt)
+    return FoldedFourierData(block, times, bins, weights, ephem.period_days, ephem.epoch_relative,
+                             NOISE_MODELS[fold])

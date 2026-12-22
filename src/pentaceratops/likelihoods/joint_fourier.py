@@ -80,6 +80,41 @@ class GaussianBlock:
                    np.sqrt(np.diag(covariance)), logdet, null, float(exptime))
 
     @classmethod
+    def from_precision(cls, time, flux, precision, exptime):
+        """Build the block from an inverse covariance, which may be singular.
+
+        A singular inverse covariance has directions with no information, for
+        example a marginalized mean level: the likelihood then ignores that
+        part of the model. logdet and null_loglike are those of the Gaussian on
+        the informative directions only, so they are comparable between
+        scenarios but not with a block built from a full covariance. sigma is
+        taken from the pseudo-inverse.
+        """
+        time, flux, precision = map(lambda a: np.asarray(a, float), (time, flux, precision))
+        n = time.size if time.ndim == 1 else 0
+        if (time.ndim != 1 or not n or flux.shape != (n,) or precision.shape != (n, n)
+                or not np.isfinite(time).all() or not np.isfinite(flux).all()
+                or not np.isfinite(precision).all() or not np.isfinite(exptime) or exptime <= 0):
+            raise ValueError("Invalid observed-data block")
+        if not np.allclose(precision, precision.T, rtol=1e-12, atol=1e-12*np.abs(precision).max()):
+            raise ValueError("Inverse covariance must be symmetric")
+        precision = .5 * (precision + precision.T)
+        values, vectors = np.linalg.eigh(precision)
+        floor = 1e-12 * values[-1]
+        if values[-1] <= 0 or values[0] < -floor:
+            raise ValueError("Inverse covariance must be positive semidefinite and nonzero")
+        keep = values > floor
+        variance = np.einsum("ij,j,ij->i", vectors[:, keep], 1/values[keep], vectors[:, keep])
+        if not np.all(variance > 0):
+            raise ValueError("Inverse covariance leaves a bin without information")
+        residual = flux - 1.
+        projected = precision @ residual
+        logdet = float(-np.log(values[keep]).sum())
+        null = float(-.5 * (residual @ projected + logdet + keep.sum() * np.log(2*np.pi)))
+        return cls(time.copy(), flux.copy(), precision, projected,
+                   np.sqrt(variance), logdet, null, float(exptime))
+
+    @classmethod
     def from_spectrum(cls, grid_time, flux, power, exptime, *, observed=None):
         """Accept a full regular grid with explicit gaps and arbitrary padding.
 

@@ -162,7 +162,9 @@ The JSON also accepts `scenarios`, `parity`, `filt`, `missing_host_policy`, and,
 for the subtracted likelihood, `primary_only`, `include_gp` and `timing_policy`. Both likelihoods accept
 `free_epoch` (default `false`) and `epoch_sigma` in days (default 3 minutes), the
 Gaussian prior width of a sampled transit-time offset; see the
-[evidence API](evidence_api.md#arguments). Unknown or incompatible
+[evidence API](evidence_api.md#arguments). For the marginalized likelihood with a candidate input,
+`fold` is `"fast"` (default) or `"accurate"`; see
+[folding](concepts/likelihoods.md#folding-fast-or-accurate). Unknown or incompatible
 settings fail explicitly. Omit `scenarios` to run all eligible scenario families.
 
 Each result retains the full weighted sampling pools, best-fit replay records,

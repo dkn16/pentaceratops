@@ -85,6 +85,39 @@ makes this likelihood slower, especially for targets with many sectors.
 The power spectrum is held fixed at its estimate; its own uncertainty is not
 marginalized.
 
+### Folding: fast or accurate
+
+Several observations usually fall in one phase bin, from different orbital
+cycles and sectors. The `fold` option sets how they are combined.
+
+- `fold="fast"` (default) takes their plain average and uses the exact
+  covariance of those averages. The model is averaged in the same way, so this
+  is the correct likelihood of the averaged data. It does not use everything
+  the unfolded data contain: a plain average is not the best combination when
+  sectors differ in noise or the noise is correlated.
+- `fold="accurate"` combines the sectors as independent Gaussian measurements
+  of the folded light curve, adding their inverse covariances:
+  $F = \sum_s S_s^{T} C_s^{-1} S_s$ and $b = \sum_s S_s^{T} C_s^{-1} (y_s - 1)$,
+  with $S_s$ the assignment of a sector's observations to bins. For a model
+  that is constant within each bin this is the likelihood of the unfolded
+  observations, so nothing is lost. A model that varies within a bin is
+  averaged over the bin's observations, each weighted by its own inverse
+  variance.
+
+The two agree when every bin holds one observation. Otherwise the accurate fold
+gives tighter constraints. Its preparation inverts one dense covariance per
+sector, which is slower; the sampling cost is the same. `lnZ` of the accurate
+fold is the evidence of the unfolded observations, so it is not comparable
+with `lnZ` of the fast fold; Bayes factors and FPPs are.
+
+The option applies when the fold is built from a candidate bundle, and to
+`prepare_folded_fourier`. A saved `FoldedFourierData` keeps the fold it was
+built with.
+
+A fold whose covariance, or inverse covariance, was computed elsewhere can be
+supplied in place of the power spectrum; see
+[a fold with its own covariance](../evidence_api.md#a-fold-with-its-own-covariance).
+
 ## Which one to use
 
 Run the subtracted likelihood first when exploring a sample: it is cheaper and

@@ -1,6 +1,7 @@
 """Retain full-orbit phase folding and propagate its actual sampling covariance."""
 import numpy as np
-from scipy.sparse import coo_matrix
+from scipy.linalg import cho_factor, cho_solve
+from scipy.sparse import coo_matrix, csr_matrix
 from scipy.fft import rfft, irfft
 from ..likelihoods.joint_fourier import GaussianBlock, observed_covariance
 
@@ -90,3 +91,89 @@ def marginalized_mode_block(time, flux, covariance, exptime, modes):
         block.null_loglike=float(-.5*(r@block.projected_residual+block.logdet+(len(r)-rank)*np.log(2*np.pi)))
     else:block.precision=np.ascontiguousarray(block.precision)
     return block,rank
+
+
+FOLDS = ("fast", "accurate")
+NOISE_MODELS = {"fast": "sum_s A_s C_s A_s.T",
+                "accurate": "inverse of sum_s S_s.T C_s^-1 S_s (weighted fold)"}
+
+
+def check_fold(fold):
+    if fold not in FOLDS:
+        raise ValueError('fold must be "fast" or "accurate"')
+    return fold
+
+
+class WeightedFold:
+    """Fold independent sectors with their inverse noise covariance.
+
+    Each sector s is a Gaussian measurement of the folded light curve: its
+    observations are S_s m plus noise of covariance C_s, with S_s the
+    assignment of observations to fold bins. Independent Gaussians combine by
+    adding inverse covariances:
+
+        F = sum_s S_s.T C_s^-1 S_s,    b = sum_s S_s.T C_s^-1 (y_s - 1).
+
+    The fold is 1 + F^-1 b with covariance F^-1. For a model that is constant
+    within each bin this is the likelihood of the unfolded observations, so no
+    information is lost; the equal-weight fold with A C A.T is the likelihood
+    of the bin averages only. logdet and null_loglike are those of the unfolded
+    observations.
+
+    A model that varies within a bin is represented by a weighted mean of its
+    values at the bin's observations. ``weights`` gives each observation a
+    share proportional to its own inverse variance (the diagonal of C_s^-1),
+    which is how the fold weights the data to leading order. With equal shares
+    instead, sectors of different noise shift the fitted transit time slightly.
+    """
+    def __init__(self, size):
+        if isinstance(size, bool) or int(size) != size or size < 1:
+            raise ValueError("Require a positive number of fold bins")
+        self.size = int(size)
+        self.information = np.zeros((self.size, self.size))
+        self.projected = np.zeros(self.size)
+        self.chi2, self.logdet, self.count = 0., 0., 0
+        self._diagonal, self._bins = [], []
+
+    def add(self, covariance, residual, bins):
+        """Add one sector: covariance and flux-minus-one of its observations, and the bin of each."""
+        covariance, residual, bins = np.asarray(covariance, float), np.asarray(residual, float), np.asarray(bins)
+        n = len(residual)
+        if (residual.ndim != 1 or not n or covariance.shape != (n, n) or bins.shape != (n,)
+                or bins.dtype.kind not in "iu" or np.any(bins < 0) or np.any(bins >= self.size)
+                or not np.isfinite(residual).all() or not np.isfinite(covariance).all()):
+            raise ValueError("Invalid sector for the weighted fold")
+        lower = cho_factor(covariance, lower=True, check_finite=False)
+        precision = cho_solve(lower, np.eye(n), check_finite=False)
+        precision = .5*(precision+precision.T)
+        used, local = np.unique(bins, return_inverse=True)
+        assign = csr_matrix((np.ones(n), (np.arange(n), local)), shape=(n, len(used)))
+        weighted = precision @ residual
+        self.information[np.ix_(used, used)] += assign.T @ (assign.T @ precision).T
+        self.projected[used] += assign.T @ weighted
+        self.chi2 += float(residual @ weighted)
+        self.logdet += float(2*np.log(np.diag(lower[0])).sum())
+        self.count += n
+        self._diagonal.append(np.diag(precision).copy())
+        self._bins.append(np.asarray(bins, dtype=np.int64))
+
+    @property
+    def weights(self):
+        """Model fold weight of every observation, in the order added; they sum to one in each bin."""
+        diagonal, bins = np.concatenate(self._diagonal), np.concatenate(self._bins)
+        return diagonal/np.bincount(bins, weights=diagonal, minlength=self.size)[bins]
+
+    def block(self, time, exptime):
+        """Return the GaussianBlock of the fold at the given bin times."""
+        from ..likelihoods.joint_fourier import GaussianBlock
+        time = np.asarray(time, float)
+        if time.shape != (self.size,) or not np.isfinite(time).all() or not np.isfinite(exptime) or exptime <= 0:
+            raise ValueError("Invalid fold times or exposure")
+        if not np.all(np.diag(self.information) > 0):
+            raise ValueError("A fold bin has no observation")
+        information = .5*(self.information+self.information.T)
+        lower = cho_factor(information, lower=True, check_finite=False)
+        covariance = cho_solve(lower, np.eye(self.size), check_finite=False)
+        null = float(-.5*(self.chi2+self.logdet+self.count*np.log(2*np.pi)))
+        return GaussianBlock(time.copy(), 1+covariance@self.projected, information, self.projected.copy(),
+                             np.sqrt(np.diag(covariance)), self.logdet, null, float(exptime))
